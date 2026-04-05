@@ -84,11 +84,12 @@ node dist/index.js auth
 |--------|------|-----------|
 | `GDRIVE_OAUTH_PATH` | OAuth クライアントキーファイルのパス | `gcp-oauth.keys.json`（スクリプトの親ディレクトリ）|
 | `GDRIVE_CREDENTIALS_PATH` | 認証情報の保存先パス | `.gdrive-server-credentials.json`（スクリプトの親ディレクトリ）|
-| `GDRIVE_ROOT_FOLDER_ID` | 書き込み操作を制限するフォルダの ID | 未設定（ドライブ全体が対象）|
+| `GDRIVE_ROOT_FOLDER_ID` | 書き込み操作を制限するフォルダの ID（優先） | 未設定（ドライブ全体が対象）|
+| `GDRIVE_ROOT_FOLDER_NAME` | 書き込み操作を制限するフォルダの名前（ID未指定時に使用） | 未設定 |
 
 ### 操作対象フォルダの制限
 
-`GDRIVE_ROOT_FOLDER_ID` 環境変数またはコマンドライン引数 `--root-folder` でフォルダ ID を指定すると、書き込み操作（`create_folder` / `create_file` / `upload_file` / `move_file` / `delete_file`）がそのフォルダ配下に限定されます。
+環境変数またはコマンドライン引数でルートフォルダを指定すると、書き込み操作（`create_folder` / `create_file` / `upload_file` / `move_file` / `delete_file`）がそのフォルダ配下に限定されます。
 
 - `parent_id` を省略した場合、指定フォルダが自動的に親として使われます
 - `parent_id` を明示した場合、そのフォルダがルート配下かを検証します
@@ -96,7 +97,34 @@ node dist/index.js auth
 - `delete_file` は対象ファイルがルート配下かを検証します
 - 範囲外の操作はエラーになります
 
-環境変数で指定する例（Claude Desktop）:
+指定方法の優先順位:
+
+1. コマンドライン引数 `--root-folder <フォルダID>`（最優先）
+2. 環境変数 `GDRIVE_ROOT_FOLDER_ID`
+3. コマンドライン引数 `--root-folder-name <フォルダ名>`
+4. 環境変数 `GDRIVE_ROOT_FOLDER_NAME`（起動時に Drive API でIDへ解決）
+
+フォルダ名で指定する例（Claude Desktop）:
+
+```json
+{
+  "mcpServers": {
+    "gdrive": {
+      "command": "node",
+      "args": [
+        "C:\\path\\to\\gdrive-mcp-server\\dist\\index.js"
+      ],
+      "env": {
+        "GDRIVE_OAUTH_PATH": "C:\\path\\to\\gcp-oauth.keys.json",
+        "GDRIVE_CREDENTIALS_PATH": "C:\\path\\to\\.gdrive-server-credentials.json",
+        "GDRIVE_ROOT_FOLDER_NAME": "My Project Folder"
+      }
+    }
+  }
+}
+```
+
+フォルダ ID で指定する例（Claude Desktop）:
 
 ```json
 {
@@ -119,10 +147,14 @@ node dist/index.js auth
 コマンドライン引数で指定する例:
 
 ```bash
+# フォルダ名で指定
+node dist/index.js --root-folder-name "My Project Folder"
+
+# フォルダIDで指定（優先）
 node dist/index.js --root-folder 1aBcDeFgHiJkLmNoPqRsTuVwXyZ
 ```
 
-フォルダ ID は Google Drive のフォルダを開いたときの URL（`https://drive.google.com/drive/folders/<フォルダID>`）から確認できます。
+フォルダ ID は Google Drive のフォルダを開いたときの URL（`https://drive.google.com/drive/folders/<フォルダID>`）から確認できます。フォルダ名で指定した場合、同名フォルダが複数存在すると最初に見つかったものが使われます。
 
 ## 必要な権限スコープ
 

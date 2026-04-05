@@ -16,10 +16,8 @@ import { fileURLToPath } from 'url';
 
 const drive = google.drive("v3");
 
-// --root-folder 引数または GDRIVE_ROOT_FOLDER_ID 環境変数で操作対象フォルダを制限する
-// 未指定の場合は null（ドライブ全体が対象）
-function resolveRootFolderId(): string | null {
-  // コマンドライン引数を優先
+// --root-folder / GDRIVE_ROOT_FOLDER_ID でフォルダIDを直接指定する（優先）
+function getDirectRootFolderId(): string | null {
   const argIndex = process.argv.indexOf("--root-folder");
   if (argIndex !== -1 && process.argv[argIndex + 1]) {
     return process.argv[argIndex + 1];
@@ -27,7 +25,39 @@ function resolveRootFolderId(): string | null {
   return process.env.GDRIVE_ROOT_FOLDER_ID ?? null;
 }
 
-const ROOT_FOLDER_ID: string | null = resolveRootFolderId();
+// --root-folder-name / GDRIVE_ROOT_FOLDER_NAME でフォルダ名を指定する（IDが未指定の場合に使用）
+function getRootFolderName(): string | null {
+  const argIndex = process.argv.indexOf("--root-folder-name");
+  if (argIndex !== -1 && process.argv[argIndex + 1]) {
+    return process.argv[argIndex + 1];
+  }
+  return process.env.GDRIVE_ROOT_FOLDER_NAME ?? null;
+}
+
+// 起動時にフォルダ名→IDを解決して設定する（IDが直接指定されている場合はスキップ）
+async function resolveRootFolderIdFromName(): Promise<void> {
+  if (ROOT_FOLDER_ID) return;
+
+  const folderName = getRootFolderName();
+  if (!folderName) return;
+
+  const escapedName = folderName.replace(/\\/g, "\\\\").replace(/'/g, "\\'");
+  const res = await drive.files.list({
+    q: `name = '${escapedName}' and mimeType = 'application/vnd.google-apps.folder' and trashed = false`,
+    pageSize: 1,
+    fields: "files(id, name)",
+  });
+
+  const files = res.data.files ?? [];
+  if (files.length === 0) {
+    throw new Error(`フォルダ名 "${folderName}" のフォルダが Google Drive に見つかりませんでした。`);
+  }
+
+  ROOT_FOLDER_ID = files[0].id!;
+  console.error(`Root folder resolved by name: "${folderName}" -> ${ROOT_FOLDER_ID}`);
+}
+
+let ROOT_FOLDER_ID: string | null = getDirectRootFolderId();
 
 // 指定したファイル/フォルダ ID がルートフォルダ配下にあるかを再帰的に確認する
 // depth は無限ループ防止のための上限
@@ -531,6 +561,9 @@ async function loadCredentialsAndRunServer() {
   const auth = new google.auth.OAuth2();
   auth.setCredentials(credentials);
   google.options({ auth });
+
+  // フォルダ名が指定されている場合、Drive API でIDを解決する
+  await resolveRootFolderIdFromName();
 
   if (ROOT_FOLDER_ID) {
     console.error(`Root folder restriction enabled: ${ROOT_FOLDER_ID}`);
