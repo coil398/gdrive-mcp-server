@@ -84,6 +84,45 @@ node dist/index.js auth
 |--------|------|-----------|
 | `GDRIVE_OAUTH_PATH` | OAuth クライアントキーファイルのパス | `gcp-oauth.keys.json`（スクリプトの親ディレクトリ）|
 | `GDRIVE_CREDENTIALS_PATH` | 認証情報の保存先パス | `.gdrive-server-credentials.json`（スクリプトの親ディレクトリ）|
+| `GDRIVE_ROOT_FOLDER_ID` | 書き込み操作を制限するフォルダの ID | 未設定（ドライブ全体が対象）|
+
+### 操作対象フォルダの制限
+
+`GDRIVE_ROOT_FOLDER_ID` 環境変数またはコマンドライン引数 `--root-folder` でフォルダ ID を指定すると、書き込み操作（`create_folder` / `create_file` / `upload_file` / `move_file` / `delete_file`）がそのフォルダ配下に限定されます。
+
+- `parent_id` を省略した場合、指定フォルダが自動的に親として使われます
+- `parent_id` を明示した場合、そのフォルダがルート配下かを検証します
+- `move_file` は移動元・移動先の両方がルート配下かを検証します
+- `delete_file` は対象ファイルがルート配下かを検証します
+- 範囲外の操作はエラーになります
+
+環境変数で指定する例（Claude Desktop）:
+
+```json
+{
+  "mcpServers": {
+    "gdrive": {
+      "command": "node",
+      "args": [
+        "C:\\path\\to\\gdrive-mcp-server\\dist\\index.js"
+      ],
+      "env": {
+        "GDRIVE_OAUTH_PATH": "C:\\path\\to\\gcp-oauth.keys.json",
+        "GDRIVE_CREDENTIALS_PATH": "C:\\path\\to\\.gdrive-server-credentials.json",
+        "GDRIVE_ROOT_FOLDER_ID": "1aBcDeFgHiJkLmNoPqRsTuVwXyZ"
+      }
+    }
+  }
+}
+```
+
+コマンドライン引数で指定する例:
+
+```bash
+node dist/index.js --root-folder 1aBcDeFgHiJkLmNoPqRsTuVwXyZ
+```
+
+フォルダ ID は Google Drive のフォルダを開いたときの URL（`https://drive.google.com/drive/folders/<フォルダID>`）から確認できます。
 
 ## 必要な権限スコープ
 

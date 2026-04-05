@@ -16,10 +16,56 @@ import { fileURLToPath } from 'url';
 
 const drive = google.drive("v3");
 
+// --root-folder 引数または GDRIVE_ROOT_FOLDER_ID 環境変数で操作対象フォルダを制限する
+// 未指定の場合は null（ドライブ全体が対象）
+function resolveRootFolderId(): string | null {
+  // コマンドライン引数を優先
+  const argIndex = process.argv.indexOf("--root-folder");
+  if (argIndex !== -1 && process.argv[argIndex + 1]) {
+    return process.argv[argIndex + 1];
+  }
+  return process.env.GDRIVE_ROOT_FOLDER_ID ?? null;
+}
+
+const ROOT_FOLDER_ID: string | null = resolveRootFolderId();
+
+// 指定したファイル/フォルダ ID がルートフォルダ配下にあるかを再帰的に確認する
+// depth は無限ループ防止のための上限
+async function isWithinRootFolder(fileId: string, rootFolderId: string, depth = 0): Promise<boolean> {
+  if (depth > 20) return false;
+  if (fileId === rootFolderId) return true;
+
+  const file = await drive.files.get({ fileId, fields: "parents" });
+  const parents: string[] = file.data.parents ?? [];
+
+  for (const parentId of parents) {
+    if (parentId === rootFolderId) return true;
+    if (await isWithinRootFolder(parentId, rootFolderId, depth + 1)) return true;
+  }
+  return false;
+}
+
+// ルートフォルダが設定されている場合に対象IDを検証し、範囲外なら例外を投げる
+async function assertWithinRoot(fileId: string, label = "指定されたファイル/フォルダ"): Promise<void> {
+  if (!ROOT_FOLDER_ID) return;
+  const ok = await isWithinRootFolder(fileId, ROOT_FOLDER_ID);
+  if (!ok) {
+    throw new Error(
+      `${label} (ID: ${fileId}) は許可されたルートフォルダ (ID: ${ROOT_FOLDER_ID}) の配下にありません。`
+    );
+  }
+}
+
+// create 系ツールで parent_id が省略された際のデフォルト親を返す
+function defaultParentId(explicitParentId?: string): string[] | undefined {
+  const parent = explicitParentId ?? ROOT_FOLDER_ID ?? undefined;
+  return parent ? [parent] : undefined;
+}
+
 const server = new Server(
   {
     name: "example-servers/gdrive",
-    version: "0.2.0",
+    version: "0.3.0",
   },
   {
     capabilities: {
@@ -128,6 +174,9 @@ server.setRequestHandler(ReadResourceRequestSchema, async (request) => {
 });
 
 server.setRequestHandler(ListToolsRequestSchema, async () => {
+  const rootNote = ROOT_FOLDER_ID
+    ? ` 操作はルートフォルダ (ID: ${ROOT_FOLDER_ID}) 配下に制限されています。`
+    : "";
   return {
     tools: [
       {
@@ -146,7 +195,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "create_folder",
-        description: "Create a new folder in Google Drive",
+        description: `Create a new folder in Google Drive.${rootNote}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -156,7 +205,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             parent_id: {
               type: "string",
-              description: "ID of the parent folder (optional, defaults to root)",
+              description: ROOT_FOLDER_ID
+                ? `ID of the parent folder (optional, defaults to root folder ID: ${ROOT_FOLDER_ID})`
+                : "ID of the parent folder (optional, defaults to root)",
             },
           },
           required: ["name"],
@@ -164,7 +215,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "create_file",
-        description: "Create a new text file in Google Drive with the given content",
+        description: `Create a new text file in Google Drive with the given content.${rootNote}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -182,7 +233,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             parent_id: {
               type: "string",
-              description: "ID of the parent folder (optional, defaults to root)",
+              description: ROOT_FOLDER_ID
+                ? `ID of the parent folder (optional, defaults to root folder ID: ${ROOT_FOLDER_ID})`
+                : "ID of the parent folder (optional, defaults to root)",
             },
           },
           required: ["name", "content"],
@@ -190,7 +243,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "upload_file",
-        description: "Upload a file to Google Drive from base64-encoded content",
+        description: `Upload a file to Google Drive from base64-encoded content.${rootNote}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -208,7 +261,9 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
             },
             parent_id: {
               type: "string",
-              description: "ID of the parent folder (optional, defaults to root)",
+              description: ROOT_FOLDER_ID
+                ? `ID of the parent folder (optional, defaults to root folder ID: ${ROOT_FOLDER_ID})`
+                : "ID of the parent folder (optional, defaults to root)",
             },
           },
           required: ["name", "content_base64", "mime_type"],
@@ -216,7 +271,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "move_file",
-        description: "Move a file or folder to a different folder in Google Drive",
+        description: `Move a file or folder to a different folder in Google Drive.${rootNote}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -234,7 +289,7 @@ server.setRequestHandler(ListToolsRequestSchema, async () => {
       },
       {
         name: "delete_file",
-        description: "Delete a file or folder from Google Drive (moves to trash)",
+        description: `Delete a file or folder from Google Drive (moves to trash).${rootNote}`,
         inputSchema: {
           type: "object",
           properties: {
@@ -281,13 +336,17 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const name = request.params.arguments?.name as string;
       const parentId = request.params.arguments?.parent_id as string | undefined;
 
+      // 親フォルダが明示されている場合はルート配下か検証する
+      if (parentId) {
+        await assertWithinRoot(parentId, "指定された親フォルダ");
+      }
+
+      const parents = defaultParentId(parentId);
       const fileMetadata: any = {
         name,
         mimeType: "application/vnd.google-apps.folder",
       };
-      if (parentId) {
-        fileMetadata.parents = [parentId];
-      }
+      if (parents) fileMetadata.parents = parents;
 
       const res = await drive.files.create({
         requestBody: fileMetadata,
@@ -311,10 +370,13 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const mimeType = (request.params.arguments?.mime_type as string) || "text/plain";
       const parentId = request.params.arguments?.parent_id as string | undefined;
 
-      const fileMetadata: any = { name };
       if (parentId) {
-        fileMetadata.parents = [parentId];
+        await assertWithinRoot(parentId, "指定された親フォルダ");
       }
+
+      const parents = defaultParentId(parentId);
+      const fileMetadata: any = { name };
+      if (parents) fileMetadata.parents = parents;
 
       const res = await drive.files.create({
         requestBody: fileMetadata,
@@ -342,12 +404,14 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const mimeType = request.params.arguments?.mime_type as string;
       const parentId = request.params.arguments?.parent_id as string | undefined;
 
-      const buffer = Buffer.from(contentBase64, "base64");
-
-      const fileMetadata: any = { name };
       if (parentId) {
-        fileMetadata.parents = [parentId];
+        await assertWithinRoot(parentId, "指定された親フォルダ");
       }
+
+      const buffer = Buffer.from(contentBase64, "base64");
+      const parents = defaultParentId(parentId);
+      const fileMetadata: any = { name };
+      if (parents) fileMetadata.parents = parents;
 
       const { Readable } = await import("stream");
       const readable = Readable.from(buffer);
@@ -376,7 +440,10 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
       const fileId = request.params.arguments?.file_id as string;
       const newParentId = request.params.arguments?.new_parent_id as string;
 
-      // Get current parents first
+      // 移動元ファイルと移動先フォルダの両方がルート配下か検証する
+      await assertWithinRoot(fileId, "移動対象のファイル/フォルダ");
+      await assertWithinRoot(newParentId, "移動先フォルダ");
+
       const currentFile = await drive.files.get({
         fileId,
         fields: "parents, name",
@@ -404,14 +471,15 @@ server.setRequestHandler(CallToolRequestSchema, async (request) => {
     case "delete_file": {
       const fileId = request.params.arguments?.file_id as string;
 
-      // Get file name for confirmation message
+      // 削除対象がルート配下か検証する
+      await assertWithinRoot(fileId, "削除対象のファイル/フォルダ");
+
       const fileInfo = await drive.files.get({
         fileId,
         fields: "name",
       });
       const fileName = fileInfo.data.name;
 
-      // Trash the file (safer than permanent delete)
       await drive.files.update({
         fileId,
         requestBody: { trashed: true },
@@ -464,11 +532,15 @@ async function loadCredentialsAndRunServer() {
   auth.setCredentials(credentials);
   google.options({ auth });
 
+  if (ROOT_FOLDER_ID) {
+    console.error(`Root folder restriction enabled: ${ROOT_FOLDER_ID}`);
+  }
   console.error("Credentials loaded. Starting server.");
   const transport = new StdioServerTransport();
   await server.connect(transport);
 }
 
+// "auth" は argv[2] で判定。"--root-folder" が argv[2] に来ることはないので順序は問わない
 if (process.argv[2] === "auth") {
   authenticateAndSaveCredentials().catch(console.error);
 } else {
