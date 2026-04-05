@@ -1,157 +1,96 @@
-# Google Drive server
+# Google Drive MCP サーバー（書き込み対応版）
 
-This MCP server integrates with Google Drive to allow listing, reading, and searching over files.
+Anthropic 公式の [gdrive MCP サーバー](https://github.com/modelcontextprotocol/servers-archived/tree/main/src/gdrive) をフォークし、書き込み操作（フォルダ作成・ファイル作成・アップロード・移動・削除）を追加したものです。
 
-## Components
+## 機能
 
-### Tools
+### ツール一覧
 
-- **search**
-  - Search for files in Google Drive
-  - Input: `query` (string): Search query
-  - Returns file names and MIME types of matching files
+| ツール | 説明 |
+|--------|------|
+| `search` | Google Drive 内のファイルを全文検索する |
+| `create_folder` | 指定した名前のフォルダを作成する |
+| `create_file` | テキストコンテンツからファイルを作成する |
+| `upload_file` | Base64 エンコードされたデータからファイルをアップロードする |
+| `move_file` | ファイルまたはフォルダを別のフォルダへ移動する |
+| `delete_file` | ファイルまたはフォルダをゴミ箱へ移動する |
 
-### Resources
+### リソース
 
-The server provides access to Google Drive files:
+`gdrive:///<file_id>` 形式の URI でファイルにアクセスできます。Google Workspace 形式のファイルは自動的に変換されます。
 
-- **Files** (`gdrive:///<file_id>`)
-  - Supports all file types
-  - Google Workspace files are automatically exported:
-    - Docs → Markdown
-    - Sheets → CSV
-    - Presentations → Plain text
-    - Drawings → PNG
-  - Other files are provided in their native format
+| 元の形式 | 変換後 |
+|----------|--------|
+| Google ドキュメント | Markdown |
+| Google スプレッドシート | CSV |
+| Google スライド | プレーンテキスト |
+| Google 図形描画 | PNG |
 
-## Getting started
+## セットアップ
 
-1. [Create a new Google Cloud project](https://console.cloud.google.com/projectcreate)
-2. [Enable the Google Drive API](https://console.cloud.google.com/workspace-api/products)
-3. [Configure an OAuth consent screen](https://console.cloud.google.com/apis/credentials/consent) ("internal" is fine for testing)
-4. Add OAuth scope `https://www.googleapis.com/auth/drive.readonly`
-5. [Create an OAuth Client ID](https://console.cloud.google.com/apis/credentials/oauthclient) for application type "Desktop App"
-6. Download the JSON file of your client's OAuth keys
-7. Rename the key file to `gcp-oauth.keys.json` and place into the root of this repo (i.e. `servers/gcp-oauth.keys.json`)
+### 1. Google Cloud プロジェクトの作成と設定
 
-Make sure to build the server with either `npm run build` or `npm run watch`.
+1. [Google Cloud Console](https://console.cloud.google.com/projectcreate) で新しいプロジェクトを作成する
+2. [Google Drive API を有効化](https://console.cloud.google.com/workspace-api/products) する
+3. [OAuth 同意画面を設定](https://console.cloud.google.com/apis/credentials/consent) する（テスト用途なら「内部」で可）
+4. OAuth スコープに `https://www.googleapis.com/auth/drive` を追加する（読み書き両方に必要）
+5. [OAuth クライアント ID を作成](https://console.cloud.google.com/apis/credentials/oauthclient) する（アプリケーション種別: **デスクトップ アプリ**）
+6. JSON ファイルをダウンロードし、`gcp-oauth.keys.json` という名前で保存する
 
-### Authentication
-
-To authenticate and save credentials:
-
-1. Run the server with the `auth` argument: `node ./dist auth`
-2. This will open an authentication flow in your system browser
-3. Complete the authentication process
-4. Credentials will be saved in the root of this repo (i.e. `servers/.gdrive-server-credentials.json`)
-
-### Usage with Desktop App
-
-To integrate this server with the desktop app, add the following to your app's server configuration:
-
-#### Docker
-
-Authentication:
-
-Assuming you have completed setting up the OAuth application on Google Cloud, you can now auth the server with the following command, replacing `/path/to/gcp-oauth.keys.json` with the path to your OAuth keys file:
+### 2. ビルド
 
 ```bash
-docker run -i --rm --mount type=bind,source=/path/to/gcp-oauth.keys.json,target=/gcp-oauth.keys.json -v mcp-gdrive:/gdrive-server -e GDRIVE_OAUTH_PATH=/gcp-oauth.keys.json -e "GDRIVE_CREDENTIALS_PATH=/gdrive-server/credentials.json" -p 3000:3000 mcp/gdrive auth
+npm install
+npm run build
 ```
 
-The command will print the URL to open in your browser. Open this URL in your browser and complete the authentication process. The credentials will be saved in the `mcp-gdrive` volume.
+### 3. 初回認証
 
-Once authenticated, you can use the server in your app's server configuration:
+```bash
+node dist/index.js auth
+```
+
+ブラウザが開くので Google アカウントでログインして認証を完了します。認証情報は `.gdrive-server-credentials.json` に保存されます。
+
+### 4. Claude Desktop への登録
+
+`claude_desktop_config.json` に以下を追加します（Windows の場合のパス例）。
 
 ```json
 {
   "mcpServers": {
     "gdrive": {
-      "command": "docker",
-      "args": ["run", "-i", "--rm", "-v", "mcp-gdrive:/gdrive-server", "-e", "GDRIVE_CREDENTIALS_PATH=/gdrive-server/credentials.json", "mcp/gdrive"]
-    }
-  }
-}
-```
-
-#### NPX
-
-```json
-{
-  "mcpServers": {
-    "gdrive": {
-      "command": "npx",
+      "command": "node",
       "args": [
-        "-y",
-        "@modelcontextprotocol/server-gdrive"
+        "C:\\path\\to\\gdrive-mcp-server\\dist\\index.js"
       ],
       "env": {
-        "GDRIVE_CREDENTIALS_PATH": "/path/to/.gdrive-server-credentials.json"
+        "GDRIVE_OAUTH_PATH": "C:\\path\\to\\gcp-oauth.keys.json",
+        "GDRIVE_CREDENTIALS_PATH": "C:\\path\\to\\.gdrive-server-credentials.json"
       }
     }
   }
 }
 ```
 
-### Usage with VS Code
+設定ファイルの場所:
 
-For quick installation, use one of the one-click install buttons below..
+- Windows: `%APPDATA%\Claude\claude_desktop_config.json`
+- macOS: `~/Library/Application Support/Claude/claude_desktop_config.json`
 
-[![Install with NPX in VS Code](https://img.shields.io/badge/VS_Code-NPM-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=gdrive&inputs=%5B%7B%22type%22%3A%22promptString%22%2C%22id%22%3A%22credentials_path%22%2C%22description%22%3A%22Path%20to%20.gdrive-server-credentials.json%20file%22%7D%5D&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40modelcontextprotocol%2Fserver-gdrive%22%5D%2C%22env%22%3A%7B%22GDRIVE_CREDENTIALS_PATH%22%3A%22%24%7Binput%3Acredentials_path%7D%22%7D%7D) [![Install with NPX in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-NPM-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=gdrive&inputs=%5B%7B%22type%22%3A%22promptString%22%2C%22id%22%3A%22credentials_path%22%2C%22description%22%3A%22Path%20to%20.gdrive-server-credentials.json%20file%22%7D%5D&config=%7B%22command%22%3A%22npx%22%2C%22args%22%3A%5B%22-y%22%2C%22%40modelcontextprotocol%2Fserver-gdrive%22%5D%2C%22env%22%3A%7B%22GDRIVE_CREDENTIALS_PATH%22%3A%22%24%7Binput%3Acredentials_path%7D%22%7D%7D&quality=insiders)
+### 環境変数
 
-[![Install with Docker in VS Code](https://img.shields.io/badge/VS_Code-Docker-0098FF?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=gdrive&config=%7B%22command%22%3A%22docker%22%2C%22args%22%3A%5B%22run%22%2C%22-i%22%2C%22--rm%22%2C%22-v%22%2C%22mcp-gdrive%3A%2Fgdrive-server%22%2C%22-e%22%2C%22GDRIVE_CREDENTIALS_PATH%3D%2Fgdrive-server%2Fcredentials.json%22%2C%22mcp%2Fgdrive%22%5D%7D) [![Install with Docker in VS Code Insiders](https://img.shields.io/badge/VS_Code_Insiders-Docker-24bfa5?style=flat-square&logo=visualstudiocode&logoColor=white)](https://insiders.vscode.dev/redirect/mcp/install?name=gdrive&config=%7B%22command%22%3A%22docker%22%2C%22args%22%3A%5B%22run%22%2C%22-i%22%2C%22--rm%22%2C%22-v%22%2C%22mcp-gdrive%3A%2Fgdrive-server%22%2C%22-e%22%2C%22GDRIVE_CREDENTIALS_PATH%3D%2Fgdrive-server%2Fcredentials.json%22%2C%22mcp%2Fgdrive%22%5D%7D&quality=insiders)
+| 変数名 | 説明 | デフォルト |
+|--------|------|-----------|
+| `GDRIVE_OAUTH_PATH` | OAuth クライアントキーファイルのパス | `gcp-oauth.keys.json`（スクリプトの親ディレクトリ）|
+| `GDRIVE_CREDENTIALS_PATH` | 認証情報の保存先パス | `.gdrive-server-credentials.json`（スクリプトの親ディレクトリ）|
 
-For manual installation, add the following JSON block to your User Settings (JSON) file in VS Code. You can do this by pressing `Ctrl + Shift + P` and typing `Preferences: Open User Settings (JSON)`.
+## 必要な権限スコープ
 
-Optionally, you can add it to a file called `.vscode/mcp.json` in your workspace. This will allow you to share the configuration with others.
+`https://www.googleapis.com/auth/drive`
 
-> Note that the `mcp` key is not needed in the `.vscode/mcp.json` file.
+読み取り専用版（`drive.readonly`）ではなく、フルアクセスのスコープが必要です。OAuth 同意画面でこのスコープを追加してください。
 
-#### NPX
+## ライセンス
 
-```json
-{
-  "mcp": {
-    "servers": {
-      "gdrive": {
-        "command": "npx",
-        "args": [
-          "-y",
-          "@modelcontextprotocol/server-gdrive"
-        ],
-        "env": {
-          "GDRIVE_CREDENTIALS_PATH": "/path/to/.gdrive-server-credentials.json"
-        }
-      }
-    }
-  }
-}
-```
-
-#### Docker
-
-```json
-{
-  "mcp": {
-    "servers": {
-      "gdrive": {
-        "command": "docker",
-        "args": [
-          "run",
-          "-i",
-          "--rm",
-          "-v",
-          "mcp-gdrive:/gdrive-server",
-          "-e",
-          "GDRIVE_CREDENTIALS_PATH=/gdrive-server/credentials.json",
-          "mcp/gdrive"
-        ]
-      }
-    }
-  }
-}
-```
-
-## License
-
-This MCP server is licensed under the MIT License. This means you are free to use, modify, and distribute the software, subject to the terms and conditions of the MIT License. For more details, please see the LICENSE file in the project repository.
+MIT License（元の Anthropic 公式リポジトリに準拠）
